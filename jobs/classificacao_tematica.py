@@ -38,7 +38,7 @@ from sklearn.metrics import f1_score, precision_recall_fscore_support, precision
 from sklearn.multiclass import OneVsRestClassifier
 from sklearn.preprocessing import MultiLabelBinarizer
 
-from camara_situacao import base_supabase
+from camara_situacao import base_supabase, baixar
 
 ARQ_PROPOSICOES = "https://dadosabertos.camara.leg.br/arquivos/proposicoes/csv/proposicoes-{ano}.csv"
 ARQ_TEMAS = "https://dadosabertos.camara.leg.br/arquivos/proposicoesTemas/csv/proposicoesTemas-{ano}.csv"
@@ -62,19 +62,10 @@ LOTE = 500
 
 # ---------------------------------------------------------------- coleta
 
-def baixar_csv(url: str, tentativas: int = 4):
-    for i in range(tentativas):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "legislativo-dashboard-job"})
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                conteudo = resp.read().decode("utf-8-sig")
-            print(f"  {url.rsplit('/', 1)[-1]}: {len(conteudo) / 1e6:.1f} MB")
-            return csv.DictReader(io.StringIO(conteudo), delimiter=";")
-        except (urllib.error.URLError, TimeoutError) as e:
-            if i == tentativas - 1:
-                raise
-            print(f"  falhou ({e}), tentando de novo")
-            time.sleep(2 ** (i + 1))
+def baixar_csv(url: str):
+    conteudo = baixar(url)  # com novas tentativas e retomada (camara_situacao.py)
+    print(f"  {url.rsplit('/', 1)[-1]}: {len(conteudo) / 1e6:.1f} MB")
+    return csv.DictReader(io.StringIO(conteudo), delimiter=";")
 
 
 def exigir(leitor, colunas):

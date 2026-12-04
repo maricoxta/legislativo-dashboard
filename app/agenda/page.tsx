@@ -59,6 +59,11 @@ export default async function AgendaPage() {
                         {e.url
                           ? <a href={e.url} target="_blank" rel="noopener noreferrer" className="text-sm text-slate-800 leading-snug hover:text-indigo-600 hover:underline">{e.descricao || e.tipo}</a>
                           : <p className="text-sm text-slate-800 leading-snug">{e.descricao || '—'}</p>}
+                        {e.detalhes && (
+                          <ul className="mt-1 space-y-0.5 text-xs text-slate-600">
+                            {e.detalhes.map((l, j) => <li key={j}>{l}</li>)}
+                          </ul>
+                        )}
                         {e.local && <p className="text-xs text-slate-400 mt-0.5">📍 {e.local}</p>}
                         {(e.finalidade || e.observacoes || e.requerimentos) && (
                           <dl className="mt-2 space-y-1.5 text-xs text-slate-600">

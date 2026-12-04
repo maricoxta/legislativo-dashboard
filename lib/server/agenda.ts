@@ -14,6 +14,54 @@ export interface EventoAgenda {
   finalidade?: string
   observacoes?: string
   requerimentos?: string[] // ex.: "REQ 52/2026 - CDH - Senadora Damares Alves"
+  detalhes?: string[] // linhas extras (ex.: "Convidada: Fulana - Ministra ...")
+}
+
+const ENTIDADES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  ordm: 'º', ordf: 'ª', ndash: '–', mdash: '—', hellip: '…',
+}
+
+function decodificaEntidades(t: string) {
+  return t.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, c: string) => {
+    if (c[0] === '#') {
+      const n = c[1].toLowerCase() === 'x' ? parseInt(c.slice(2), 16) : parseInt(c.slice(1), 10)
+      return Number.isFinite(n) ? String.fromCodePoint(n) : m
+    }
+    return ENTIDADES[c.toLowerCase()] ?? m
+  })
+}
+
+const normaliza = (t: string) => t.toLowerCase().replace(/[\s.;:]+/g, ' ').trim()
+
+// A Câmara manda a descrição do evento como HTML (<p>, <strong>...), e muitas
+// vezes repete o tema logo depois do título. Convertemos em texto: um título
+// e linhas de detalhe, sem o tema duplicado.
+export function descricaoCamara(html: string): { titulo: string; detalhes: string[] } {
+  const blocos = html
+    .replace(/<\s*(br|\/p|\/div|\/li)\b[^>]*>/gi, '\n')
+    .replace(/<\s*(p|div|li)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .split('\n')
+    .map(l => decodificaEntidades(l).replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+
+  // Rótulo sozinho ("Convidada:") seguido do conteúdo no parágrafo seguinte.
+  const linhas: string[] = []
+  for (const b of blocos) {
+    const ultima = linhas[linhas.length - 1]
+    if (ultima && /:$/.test(ultima) && ultima.length <= 40) linhas[linhas.length - 1] = `${ultima} ${b}`
+    else linhas.push(b)
+  }
+
+  const tema = (l: string) => l.match(/^tema\s*:\s*(.+)$/i)?.[1]
+  let titulo = linhas.shift() ?? ''
+  if (tema(titulo)) titulo = tema(titulo)!
+  const detalhes = linhas.filter(l => {
+    const t = tema(l)
+    return !(t && normaliza(t) === normaliza(titulo)) && normaliza(l) !== normaliza(titulo)
+  })
+  return { titulo, detalhes }
 }
 
 const REVALIDATE = { next: { revalidate: 600 } }
@@ -35,17 +83,21 @@ async function getJSON(url: string) {
 
 async function agendaCamara(inicio: string, fim: string): Promise<EventoAgenda[]> {
   const d = await getJSON(`${CAMARA_API}/eventos?dataInicio=${inicio}&dataFim=${fim}&itens=100&ordem=ASC&ordenarPor=dataHoraInicio`)
-  return asArray<EventoCamara>(d.dados).map(e => ({
+  return asArray<EventoCamara>(d.dados).map(e => {
+    const { titulo, detalhes } = descricaoCamara(e.descricao ?? '')
+    return {
     casa: 'camara',
     data: (e.dataHoraInicio ?? '').slice(0, 10),
     hora: (e.dataHoraInicio ?? '').slice(11, 16),
     tipo: e.descricaoTipo ?? 'Evento',
     orgao: (e.orgaos ?? []).map(o => o.sigla ?? o.apelido).filter(Boolean).join(', '),
-    descricao: e.descricao ?? '',
+    descricao: titulo,
+    detalhes: detalhes.length ? detalhes : undefined,
     local: e.localCamara?.nome ?? '',
     // Página pública do evento; urlRegistro é só o vídeo e costuma vir vazio.
     url: e.id ? `https://www.camara.leg.br/evento-legislativo/${e.id}` : e.urlRegistro,
-  }))
+    } satisfies EventoAgenda
+  })
 }
 
 interface DocumentoRelacionado {

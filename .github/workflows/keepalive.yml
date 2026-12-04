@@ -1,0 +1,27 @@
+name: Manter jobs agendados ativos
+
+# O GitHub desativa workflows agendados depois de 60 dias sem atividade no
+# repositório (commits). Uma vez por semana este job chama a API "enable" de
+# cada workflow agendado, inclusive dele mesmo, o que mantém todos ativos sem
+# precisar de commits automáticos. Custo: ~10 s de Actions por semana.
+on:
+  schedule:
+    - cron: '0 12 * * 1'  # segunda, 9h (Brasília)
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reativar workflows agendados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in camara-situacao.yml classificacao-tematica.yml keepalive.yml; do
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable"
+            echo "$wf: ativo"
+          done

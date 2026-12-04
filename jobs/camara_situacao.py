@@ -11,10 +11,12 @@ Variáveis: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 """
 
 import csv
+import http.client
 import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
@@ -49,12 +51,53 @@ def texto(v: str):
     return v or None
 
 
+# Falhas de rede que valem nova tentativa. O servidor da Câmara às vezes corta
+# a conexão no meio do arquivo (http.client.IncompleteRead), o que não é
+# URLError: por isso a lista inclui HTTPException e erros de socket.
+ERROS_REDE = (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError, OSError)
+BLOCO = 1 << 20  # 1 MB
+
+
+def baixar(url: str, tentativas: int = 6) -> str:
+    """Baixa um arquivo grande com novas tentativas.
+
+    Lê em blocos e, se a conexão cair, pede só o que falta (cabeçalho Range)
+    quando o servidor aceita; senão recomeça do zero. Espera 5, 10, 20... s
+    entre as tentativas.
+    """
+    dados = bytearray()
+    total = None
+    for i in range(tentativas):
+        headers = {"User-Agent": "legislativo-dashboard-job"}
+        if dados:
+            headers["Range"] = f"bytes={len(dados)}-"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                if dados and resp.status != 206:
+                    dados.clear()  # servidor ignorou o Range: recomeça
+                if total is None and resp.length is not None:
+                    total = len(dados) + resp.length
+                while bloco := resp.read(BLOCO):
+                    dados.extend(bloco)
+            if total is not None and len(dados) < total:
+                raise http.client.IncompleteRead(bytes(), total - len(dados))
+            return dados.decode("utf-8-sig")
+        except ERROS_REDE as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429:
+                raise  # 404 etc.: tentar de novo não resolve
+            if i == tentativas - 1:
+                raise
+            espera = 5 * 2**i
+            print(f"  falhou com {len(dados) / 1e6:.1f} MB ({type(e).__name__}); nova tentativa em {espera}s")
+            time.sleep(espera)
+    raise RuntimeError("inalcançável")
+
+
 def baixar_linhas(ano: int):
     url = ARQUIVO.format(ano=ano)
     print(f"Baixando {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "legislativo-dashboard-job"})
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        conteudo = resp.read().decode("utf-8-sig")
+    conteudo = baixar(url)
     print(f"{len(conteudo) / 1e6:.1f} MB recebidos")
     leitor = csv.DictReader(io.StringIO(conteudo), delimiter=";")
     faltando = [c for c in COLUNAS if c not in (leitor.fieldnames or [])]
